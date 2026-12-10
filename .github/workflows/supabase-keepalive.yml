@@ -2,16 +2,18 @@ name: Keep Supabase Alive
 
 on:
   schedule:
-    # Daily: GitHub often starts scheduled runs hours late, so a weekly run left
-    # gaps just over Supabase's 7-day pause threshold. Off-hour minute = less queueing.
-    - cron: '37 12 * * *'
+    # Every 6 hours. A single daily database ping (even one that writes a row)
+    # still drew a "scheduled to be paused" warning from Supabase in Dec 2026,
+    # so we now generate more, and more varied, traffic. GitHub often starts
+    # scheduled runs late; off-hour minutes mean less queueing.
+    - cron: '37 */6 * * *'
   workflow_dispatch:          # Allow manual trigger
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Supabase REST API
+      - name: Ping Supabase services
         run: |
           # Trim any accidental whitespace/newlines from secret values
           SUPABASE_URL=$(printf '%s' "$SUPABASE_URL" | tr -d '[:space:]')
@@ -20,19 +22,32 @@ jobs:
             echo "Error: VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY secret is not configured on this repository."
             exit 1
           fi
-          echo "URL length: ${#SUPABASE_URL}, starts with: ${SUPABASE_URL:0:8}"
-          # Calls public.ping() — a real database query, and the one thing anon may still run.
-          HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
-            "$SUPABASE_URL/rest/v1/rpc/ping" \
-            -H "apikey: $SUPABASE_KEY" \
-            -H "Content-Type: application/json" \
-            -d '{}')
-          echo "Supabase responded with HTTP $HTTP_STATUS"
-          if [ "$HTTP_STATUS" != "200" ]; then
-            echo "Ping failed"
+
+          FAILED=0
+          hit() {  # hit METHOD PATH [JSON_BODY]
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X "$1" "$SUPABASE_URL$2" \
+              -H "apikey: $SUPABASE_KEY" \
+              -H "Authorization: Bearer $SUPABASE_KEY" \
+              -H "Content-Type: application/json" \
+              ${3:+-d "$3"})
+            echo "$1 $2 -> HTTP $STATUS"
+            [ "$STATUS" = "200" ] || FAILED=1
+          }
+
+          # Database: public.ping() upserts a heartbeat row (real write).
+          hit POST /rest/v1/rpc/ping '{}'
+          # Auth service
+          hit GET /auth/v1/settings
+          hit GET /auth/v1/health
+          # Storage service
+          hit GET /storage/v1/bucket
+          hit POST /storage/v1/object/list/jugger-archive '{"prefix":"","limit":1}'
+
+          if [ "$FAILED" != "0" ]; then
+            echo "One or more pings failed"
             exit 1
           fi
-          echo "Ping successful"
+          echo "All pings successful"
         env:
           SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
