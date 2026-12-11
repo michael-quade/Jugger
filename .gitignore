@@ -2,3 +2,7 @@ node_modules/
 dist/
 *.Zone.Identifier
 .env
+.DS_Store
+
+# Local-only archive files (served in dev by vite.config.ts; production uses Supabase Storage)
+JuggerHistory/

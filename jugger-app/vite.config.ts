@@ -3,8 +3,10 @@ import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import fs from 'fs'
 import path from 'path'
+import { fileURLToPath } from 'url'
 
-const HISTORY_ROOT = '/home/mquade/Jugger/JuggerHistory'
+// Sibling of jugger-app/ (e.g. <repo>/JuggerHistory) — works on any machine
+const HISTORY_ROOT = fileURLToPath(new URL('../JuggerHistory', import.meta.url))
 
 const MIME: Record<string, string> = {
   '.pdf':  'application/pdf',
